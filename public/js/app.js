@@ -1,85 +1,56 @@
 const socket = io();
 
-// Store markers
-const markers = {};
-
-// Track last location sent
-let lastLocation = null;
-let lastSentTime = 0;
-
-// Get live location
+// 1. Get user's live location
 if (navigator.geolocation) {
   navigator.geolocation.watchPosition(
     (position) => {
       const { latitude, longitude } = position.coords;
 
-      const now = Date.now();
-
-      // Avoid unnecessary updates
-      if (lastLocation) {
-        const distance = Math.sqrt(
-          Math.pow(latitude - lastLocation.latitude, 2) +
-            Math.pow(longitude - lastLocation.longitude, 2),
-        );
-
-        // Ignore tiny movements
-        if (distance < 0.00005 && now - lastSentTime < 1000) {
-          return;
-        }
-      }
-
-      lastLocation = { latitude, longitude };
-      lastSentTime = now;
-
-      socket.volatile.emit("send-location", {
+      socket.emit("send-location", {
         latitude,
         longitude,
       });
     },
     (error) => {
-      console.error("Location error:", error.message);
+      console.error("Geolocation error:", error);
     },
     {
       enableHighAccuracy: true,
       timeout: 10000,
-      maximumAge: 1000,
+      maximumAge: 0,
     },
   );
 } else {
-  console.log("Geolocation not supported.");
+  console.log("Geolocation is not supported by this browser.");
 }
 
-// Initialize map
+// 2. Initialize Leaflet map
 const map = L.map("map").setView([0, 0], 2);
 
-// Map tiles
+// 3. Add OpenStreetMap tiles
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   attribution: "&copy; OpenStreetMap",
 }).addTo(map);
 
-// Prevent constant map jumping
-let firstLocationReceived = false;
+// 4. Store markers of all connected users
+const markers = {};
 
-// Receive other users' locations
+// 5. Receive location from server
 socket.on("receive-location", (data) => {
   const { latitude, longitude, id } = data;
 
+  // Create marker if it doesn't exist
   if (markers[id]) {
-    // Update existing marker
     markers[id].setLatLng([latitude, longitude]);
   } else {
-    // Create new marker
     markers[id] = L.marker([latitude, longitude]).addTo(map);
   }
 
-  // Center map only on first location
-  if (!firstLocationReceived) {
-    map.setView([latitude, longitude], 16);
-    firstLocationReceived = true;
-  }
+  // Center map on received location
+  map.setView([latitude, longitude], 16);
 });
 
-// Remove disconnected users
+// 6. Remove marker when user disconnects
 socket.on("user-disconnected", (id) => {
   if (markers[id]) {
     map.removeLayer(markers[id]);
